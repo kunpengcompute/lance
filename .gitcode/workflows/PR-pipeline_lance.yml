@@ -1,7 +1,7 @@
 name: PR-pipeline_lance
 
 on:
-  pull_request:
+  pull_request_target:
     types: ["open", "reopen", "update"]
     branches: ["**"]
   pull_request_comment:
@@ -83,6 +83,7 @@ stages:
                   - '!**/*.doc'
                   - '!**/*.eddx'
                   - '!**/*.svg'
+                  - '!.gitcode/dockerfiles/**'
           - name: set build skip flag
             id: set-skip
             run: |

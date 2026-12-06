@@ -35,11 +35,10 @@ ENV RUSTUP_DIST_SERVER=https://mirrors.aliyun.com/rustup \
     RUSTUP_HOME=/root/.rustup \
     PATH=/root/.cargo/bin:$PATH
 
-# 预置 stable 工具链，任务内不再联网安装（阿里云镜像无按版本号的 channel 文件）
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable && \
+# 只装 rustup 本体，工具链按仓库 rust-toolchain.toml 的 pin 安装（见预热步骤）
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none && \
     . "$CARGO_HOME/env" && \
-    rustup --version && \
-    rustc -V
+    rustup --version
 
 # 写入cargo阿里云 sparse 源配置
 RUN mkdir -p /root/.cargo && \
@@ -70,11 +69,17 @@ RUN set -eux; \
     mkdir -p "$SCCACHE_DIR"; \
     sccache --version
 
-# 预热：按 build.sh 的 release / ut 流程各编译一遍，依赖产物全部落进 sccache
+# 预热：先按仓库 pin 装工具链（阿里云 rustup 源无按版本号 channel，走官方源），再按 build.sh 的 release / ut 流程各编译一遍，依赖产物全部落进 sccache
 ARG LANCE_REF=release/v8.0
 RUN set -eux; \
     git clone --depth 1 --branch "${LANCE_REF}" https://github.com/lance-format/lance.git /opt/lance-warm; \
     cd /opt/lance-warm; \
+    pin="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n1)"; \
+    comps="$(sed -n 's/^[[:space:]]*components[[:space:]]*=[[:space:]]*\[\(.*\)\].*/\1/p' rust-toolchain.toml | head -n1 | tr -d '" ' | tr ',' ' ')"; \
+    set --; for c in $comps; do set -- "$@" --component "$c"; done; \
+    RUSTUP_DIST_SERVER=https://static.rust-lang.org rustup toolchain install "$pin" --profile minimal "$@"; \
+    rustup default "$pin"; \
+    rustc -V; \
     rm -f rust-toolchain.toml python/rust-toolchain.toml; \
     cargo build --release; \
     cargo test --no-run -p lance-core --lib; \
