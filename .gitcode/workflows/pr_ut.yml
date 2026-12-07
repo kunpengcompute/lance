@@ -37,6 +37,5 @@ jobs:
       - name: Build_ut
         id: exec_shell_step
         run: |-
-            export CI_TARGET_BRANCH="${{ inputs.target_branch }}"
-            chmod +x scripts/build.sh
-            sh scripts/build.sh ut 
+            chmod +x .gitcode/scripts/build.sh
+            sh .gitcode/scripts/build.sh ut 

@@ -6,14 +6,22 @@ on:
     branches: ["**"]
   pull_request_comment:
     types: [created]
-    branches: [ '*' ]
+    branches: [ '**' ]
     comments: [ '^(?:\/)?compile*' ]
   workflow_dispatch:
 
 permissions:
   repository: read
   pr: read
-  
+
+concurrency: # 并发控制
+  enable: true             # 启用并发控制
+  max: 3                   # 最大并发运行数（范围1-5）：同一工作流最多3个运行同时执行
+  exceed-action: QUEUE     # 超出并发上限的策略：QUEUE排队等待（另一选项IGNORE=直接忽略新触发）
+  preemption:              # 抢占策略：新事件到来时取消同组正在运行的旧运行
+    enable: true           # 启用抢占（默认true）
+    events: [mr_id]        # 抢占粒度=按MR隔离：同一MR的新推送取消该MR的旧运行，不同MR互不影响
+     
 env:
   pr_id: ${{ atomgit.event.pull_request.number }}
   owner_name: boostkit

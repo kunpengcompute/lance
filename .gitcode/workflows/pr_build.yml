@@ -38,5 +38,5 @@ jobs:
         id: exec_shell_step
         run: |-
             set -e
-            chmod +x scripts/build.sh
-            sh scripts/build.sh release
+            chmod +x .gitcode/scripts/build.sh
+            sh .gitcode/scripts/build.sh release
