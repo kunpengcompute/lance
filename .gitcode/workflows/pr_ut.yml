@@ -13,11 +13,11 @@ on:
         required: true
         type: string
 jobs:
-  JOB_Compile:
-    name: Compile
+  JOB_UT:
+    name: UT
     select: selected_by_default
     needs: [ ]
-    runs-on: [ self-hosted, os=euler, arch=arm64, type=pr, flavor=2xlarge ]
+    runs-on: [ self-hosted, os=euler, arch=arm64, type=pr, flavor=2xlarge]
     container:
       image: ${{ inputs.CP_DOCKER_IMG }}
       # options: --user root
@@ -30,9 +30,12 @@ jobs:
           allow-unsafe-pr-checkout: true
           ref: refs/merge-requests/${{ inputs.pr_id }}/merge
 
-      - name: Execute_shell
+      - name: Configure GitHub proxy
+        run: |
+          git config --global url."http://git-cdn-service.git-cdn.svc.cluster.local:8000/".insteadOf "https://github.com/"
+
+      - name: Build_ut
         id: exec_shell_step
         run: |-
-            export CI_TARGET_BRANCH="${{ inputs.target_branch }}"
             chmod +x .gitcode/scripts/build.sh
-            sh .gitcode/scripts/build.sh -t release --ut
+            sh .gitcode/scripts/build.sh ut 
