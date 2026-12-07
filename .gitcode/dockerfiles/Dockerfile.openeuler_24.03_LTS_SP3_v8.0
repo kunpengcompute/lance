@@ -1,0 +1,94 @@
+FROM swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler-24.03-lts-sp3:latest
+
+RUN set -ex && rm -rf /etc/yum.repos.d/* && touch /etc/yum.repos.d/openEuler.repo \
+&& echo "[openEuler-everything]                                                                                            " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "name=openEuler-everything                                                                                         " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "baseurl=http://repo.openeuler.org/openEuler-24.03-LTS-SP3/everything/aarch64/                                     " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "enabled=1                                                                                                         " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "gpgcheck=0                                                                                                        " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "gpgkey=http://repo.openeuler.org/openEuler-24.03-LTS-SP3/everything/aarch64/RPM-GPG-KEY-openEuler                 " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "                                                                                                                  " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "[openEuler-EPOL]                                                                                                  " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "name=openEuler-epol                                                                                               " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "baseurl=http://repo.openeuler.org/openEuler-24.03-LTS-SP3/EPOL/main/aarch64/                                      " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "enabled=1                                                                                                         " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "gpgcheck=0                                                                                                        " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "                                                                                                                  " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "[openEuler-update]                                                                                                " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "name=openEuler-update                                                                                             " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "baseurl=http://repo.openeuler.org/openEuler-24.03-LTS-SP3/update/aarch64/                                         " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "enabled=1                                                                                                         " >> /etc/yum.repos.d/openEuler.repo \
+&& echo "gpgcheck=0                                                                                                        " >> /etc/yum.repos.d/openEuler.repo \
+&& yum clean all && yum makecache \
+&& yum install -y sudo zip unzip wget curl tar ccache gcc gcc-c++ make git python3 cmake python3-pip python3-requests python3-devel dos2unix curl openssl-devel libffi-devel protobuf protobuf-devel protobuf-compiler lld \
+&& python3 -m pip config set global.index-url http://mirrors.aliyun.com/pypi/simple/ \
+&& python3 -m pip config set install.trusted-host mirrors.aliyun.com \
+&& python3 -m pip install pre-commit maturin
+
+# 阿里云 rustup 镜像环境变量
+ENV RUSTUP_DIST_SERVER=https://mirrors.aliyun.com/rustup \
+    RUSTUP_UPDATE_ROOT=https://mirrors.aliyun.com/rustup/rustup \
+    PIP_INDEX_URL=http://mirrors.aliyun.com/pypi/simple/ \
+    PIP_TRUSTED_HOST=mirrors.aliyun.com \
+    PIP_TIMEOUT=120 \
+    CARGO_HOME=/root/.cargo \
+    RUSTUP_HOME=/root/.rustup \
+    PATH=/root/.cargo/bin:$PATH
+
+# 只装 rustup 本体，工具链按仓库 rust-toolchain.toml 的 pin 安装（见预热步骤）
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none && \
+    . "$CARGO_HOME/env" && \
+    rustup --version
+
+# 写入cargo阿里云 sparse 源配置
+RUN mkdir -p /root/.cargo && \
+    echo '[source.crates-io]' > /root/.cargo/config.toml && \
+    echo 'replace-with = "aliyun"' >> /root/.cargo/config.toml && \
+    echo '' >> /root/.cargo/config.toml && \
+    echo '[source.aliyun]' >> /root/.cargo/config.toml && \
+    echo 'registry = "sparse+https://mirrors.aliyun.com/crates.io-index/"' >> /root/.cargo/config.toml && \
+    echo '' >> /root/.cargo/config.toml && \
+    echo '[net]' >> /root/.cargo/config.toml && \
+    echo 'git-fetch-with-cli = true' >> /root/.cargo/config.toml && \
+    echo '' >> /root/.cargo/config.toml && \
+    echo '[target.aarch64-unknown-linux-gnu]' >> /root/.cargo/config.toml && \
+    echo 'rustflags = ["-C", "link-arg=-fuse-ld=lld"]' >> /root/.cargo/config.toml
+
+# sccache + 固定 target 目录：预热与 CI 任务的 rustc 参数、产物路径一致才会命中
+ENV RUSTC_WRAPPER=sccache \
+    SCCACHE_DIR=/opt/sccache \
+    SCCACHE_CACHE_SIZE=30G \
+    CARGO_TARGET_DIR=/opt/target
+
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    curl -fsSL -o /tmp/sccache.tar.gz "https://github.com/mozilla/sccache/releases/download/v0.20.1/sccache-v0.20.1-${arch}-unknown-linux-musl.tar.gz"; \
+    tar -xzf /tmp/sccache.tar.gz -C /tmp; \
+    install -m 0755 "/tmp/sccache-v0.20.1-${arch}-unknown-linux-musl/sccache" /usr/local/bin/sccache; \
+    rm -rf /tmp/sccache.tar.gz "/tmp/sccache-v0.20.1-${arch}-unknown-linux-musl"; \
+    mkdir -p "$SCCACHE_DIR"; \
+    sccache --version
+
+# 预热：先按仓库 pin 装工具链（阿里云 rustup 源无按版本号 channel，走官方源），再按 build.sh 的 release / ut 流程各编译一遍，依赖产物全部落进 sccache
+ARG LANCE_REF=release/v8.0
+RUN set -eux; \
+    git clone --depth 1 --branch "${LANCE_REF}" https://github.com/lance-format/lance.git /opt/lance-warm; \
+    cd /opt/lance-warm; \
+    pin="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n1)"; \
+    comps="$(sed -n 's/^[[:space:]]*components[[:space:]]*=[[:space:]]*\[\(.*\)\].*/\1/p' rust-toolchain.toml | head -n1 | tr -d '" ' | tr ',' ' ')"; \
+    set --; for c in $comps; do set -- "$@" --component "$c"; done; \
+    RUSTUP_DIST_SERVER=https://static.rust-lang.org rustup toolchain install "$pin" --profile minimal "$@"; \
+    rustup default "$pin"; \
+    rustc -V; \
+    rm -f rust-toolchain.toml python/rust-toolchain.toml; \
+    cargo build --release; \
+    cargo test --no-run -p lance-core --lib; \
+    cargo test --no-run -p lance-encoding --lib; \
+    cargo test --no-run -p lance-file --lib; \
+    rm -rf .cargo/config.toml; \
+    cd python && maturin build --release; \
+    sccache --show-stats; \
+    rm -rf /opt/lance-warm "$CARGO_TARGET_DIR"
+
+WORKDIR /workspace
+CMD ["/bin/bash"]
